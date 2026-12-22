@@ -1,0 +1,7 @@
+# Build artifacts
+*.o
+*.so
+*.so.new
+build/
+.cache/
+compile_commands.json

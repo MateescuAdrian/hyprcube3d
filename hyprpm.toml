@@ -1,0 +1,10 @@
+[repository]
+name = "hyprcube3d"
+
+[hyprcube3d]
+description = "Zorin-style 3D Desktop Cube workspace overview plugin for Hyprland"
+authors = ["Mateescu Adrian"]
+output = "hyprcube3d.so"
+build = [
+    "make all",
+]
