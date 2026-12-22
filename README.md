@@ -1,41 +1,47 @@
 # hyprcube3d
 
-A native GPU-accelerated OpenGL ES 3.0 **Zorin-style 3D Desktop Cube** workspace overview plugin for [Hyprland](https://hyprland.org/).
+A GPU-accelerated OpenGL **Zorin-style 3D Desktop Cube** workspace overview for **any Linux desktop** — with a **native Hyprland compositor plugin** and a **universal standalone OpenGL app** that works on Hyprland, Sway, i3, Niri, GNOME, KDE Plasma, XFCE, Cinnamon, MATE, and any X11 or Wayland desktop.
 
 ## Features
 
-- **Real-time 3D perspective rendering** directly inside Hyprland's compositor render pass (OpenGL ES 3.0 shaders, subtle edge highlights, depth-sorted painter's rendering, and radial backdrop).
+- **Works on any Linux PC**:
+  - **Hyprland (native compositor plugin)**: compiles directly against your installed Hyprland version (cross-version compatibility layer for Hyprland 0.45–0.54+ and dynamic demangled symbol hooking) and renders straight inside Hyprland's compositor render pass.
+  - **Universal Standalone Mode (any Linux DE/WM + automatic Hyprland fallback)**: zero `-dev` header dependencies (`g++` + runtime `libSDL2-2.0.so.0` only), auto-selects Wayland or X11 and OpenGL ES 3.0 or OpenGL 3.3 Core, captures live workspace screenshots (`grim`, `spectacle`, `gnome-screenshot`, direct X11 `XGetImage`, `maim`/`scrot`/`import`), caches visited workspace faces, and renders sleek window-preview cards for unvisited workspaces.
 - **Dynamic workspace geometry**:
   - Skips empty workspaces (always includes your current workspace).
   - Uses cube geometry (90° faces) for 1–4 active workspaces, and automatically morphs into a regular **pentagon** (5), **hexagon** (6), or N-gon prism when more workspaces are open.
-- **Smooth animations** using Hyprland's native `windowsMove` animation curve for zoom, yaw, and pitch.
-- **Interactive mouse & scroll controls**:
+- **Interactive controls**:
   - **Left-drag**: orbit the cube freely (yaw + clamped pitch).
-  - **Scroll wheel**: spin smoothly to the next / previous workspace face.
-  - **Left-click** (without dragging) or **Right-click**: snap to the front-facing workspace and zoom back in.
-- **Dispatcher actions**: `toggle`, `next` / `right`, `prev` / `left`, `off` / `close`.
+  - **Scroll wheel / Left & Right arrows**: spin smoothly to the next / previous workspace face.
+  - **Left-click / Enter / Space**: select the front-facing workspace and zoom back in.
+  - **Right-click / Esc**: close.
 
-## Quick Install
-
-### One-line install script
+## Quick Install (Any Linux Distro)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MateescuAdrian/hyprcube3d/main/install.sh | bash
 ```
 
-Custom keybind (default is `ALT, SPACE`):
+What `install.sh` automatically does:
+1. Builds and installs the universal `hyprcube3d` binary (`~/.local/bin/hyprcube3d`) + desktop entry (`~/.local/share/applications/hyprcube3d.desktop`).
+2. If **Hyprland** is detected, attempts to build and hot-load the native `hyprcube3d.so` plugin (using system `pkg-config`, cached `hyprpm` headers in `/var/cache/hyprpm` or `~/.local/share/hyprpm`, or a zero-sudo temporary `apt` sysroot on Ubuntu/Debian).
+3. If native plugin compilation or loading fails on an unsupported Hyprland build, **automatically falls back** to the standalone GPU-accelerated 3D cube so it works out of the box.
+4. Automatically binds `Alt + Space` on Hyprland, Sway, i3, or XFCE (unless already configured or `--no-config` is passed).
+
+### Installer Options
 
 ```bash
+# Force standalone universal mode on any desktop (no Hyprland headers needed)
+curl -fsSL https://raw.githubusercontent.com/MateescuAdrian/hyprcube3d/main/install.sh | bash -s -- --mode standalone
+
+# Force native Hyprland plugin mode (runs 'hyprpm update' interactively if headers are missing)
+curl -fsSL https://raw.githubusercontent.com/MateescuAdrian/hyprcube3d/main/install.sh | bash -s -- --mode plugin
+
+# Custom toggle keybind (default: "ALT, SPACE")
 curl -fsSL https://raw.githubusercontent.com/MateescuAdrian/hyprcube3d/main/install.sh | bash -s -- --keybind "SUPER, TAB"
 ```
 
-The install script automatically:
-1. Detects Hyprland development headers (`pkg-config`, `hyprpm`, or a zero-sudo temporary `apt` header sysroot on Ubuntu/Debian).
-2. Compiles `hyprcube3d.so` against your exact installed Hyprland version.
-3. Installs it to `~/.local/share/hyprland-plugins/hyprcube3d.so` and hot-loads it into your running Hyprland session.
-4. Appends the plugin load line and toggle keybind to `~/.config/hypr/hyprland.conf` (unless `hyprcube3d` is already configured or `--no-config` is passed).
-
-### Install via `hyprpm`
+### Install via `hyprpm` (Hyprland only)
 
 ```bash
 hyprpm update
@@ -43,53 +49,52 @@ hyprpm add https://github.com/MateescuAdrian/hyprcube3d
 hyprpm enable hyprcube3d
 ```
 
-### Manual build
+### Manual Build
 
 ```bash
 git clone https://github.com/MateescuAdrian/hyprcube3d.git
 cd hyprcube3d
-./install.sh
-```
 
-Or with `make` directly (when `pkg-config --cflags hyprland` is available):
+# Universal standalone binary (only needs g++ and runtime libSDL2)
+make standalone
+make install-standalone
 
-```bash
-make
+# Native Hyprland plugin (needs Hyprland headers via pkg-config or hyprpm)
+make all
 make install
-hyprctl plugin load "$HOME/.local/share/hyprland-plugins/hyprcube3d.so"
 ```
+
+## Runtime Dependencies (Standalone Mode)
+
+Only `g++` (to build) and the standard `SDL2` runtime library (`libSDL2-2.0.so.0`):
+
+- **Ubuntu / Debian / Mint / Pop!_OS**: `sudo apt install build-essential libsdl2-2.0-0`
+- **Arch / EndeavourOS / CachyOS / Manjaro**: `sudo pacman -S base-devel sdl2`
+- **Fedora**: `sudo dnf install gcc-c++ make SDL2`
+- **openSUSE**: `sudo zypper install gcc-c++ make libSDL2-2_0-0`
+
+Optional screenshot helpers for live Wayland captures: `grim` (Hyprland/Sway/Niri), `spectacle` (KDE), `gnome-screenshot` (GNOME). X11 desktops capture directly via `libX11` with no extra tools required.
 
 ## Configuration
 
-Add to your `hyprland.conf`:
-
+### Hyprland (Native Plugin)
 ```ini
 plugin = ~/.local/share/hyprland-plugins/hyprcube3d.so
-
-# Toggle 3D Desktop Cube overview
 bindd = ALT, SPACE, 3D Desktop Cube, hyprcube3d:cube, toggle
-
-# Optional: spin left/right or close via keybinds
-# bind = ALT, RIGHT, hyprcube3d:cube, next
-# bind = ALT, LEFT, hyprcube3d:cube, prev
-# bind = , ESCAPE, hyprcube3d:cube, close
 ```
+
+### Hyprland / Sway / i3 / GNOME / KDE / XFCE (Standalone)
+Bind your preferred shortcut (e.g. `Alt+Space`) to run:
+```bash
+~/.local/bin/hyprcube3d
+```
+Running `hyprcube3d` while it is already open toggles it closed cleanly.
 
 ## Uninstall
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/MateescuAdrian/hyprcube3d/main/install.sh | bash -s -- --uninstall
 ```
-
-Or if you cloned the repo locally:
-
-```bash
-./install.sh --uninstall
-```
-
-## Compatibility
-
-Tested on **Hyprland 0.53.1** (Ubuntu 25.04 / Linux x86_64). Because Hyprland plugins compile against internal compositor headers, re-run `./install.sh` whenever you upgrade Hyprland.
 
 ## License
 

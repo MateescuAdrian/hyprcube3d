@@ -1,5 +1,6 @@
 #include "CubePassElement.hpp"
 #include <hyprland/src/render/OpenGL.hpp>
+#include "compat.hpp"
 #include "cube.hpp"
 
 void CCubePassElement::draw(const CRegion& damage) {
@@ -18,11 +19,11 @@ bool CCubePassElement::needsPrecomputeBlur() {
 std::optional<CBox> CCubePassElement::boundingBox() {
     if (!g_pCube || !g_pCube->pMonitor)
         return std::nullopt;
-    return CBox{{}, g_pCube->pMonitor->m_size};
+    return CBox{{}, cubecompat::monSize(g_pCube->pMonitor)};
 }
 
 CRegion CCubePassElement::opaqueRegion() {
     if (!g_pCube || !g_pCube->pMonitor)
         return CRegion{};
-    return CBox{{}, g_pCube->pMonitor->m_size};
+    return CBox{{}, cubecompat::monSize(g_pCube->pMonitor)};
 }

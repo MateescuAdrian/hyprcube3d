@@ -10,18 +10,15 @@
 #include <hyprland/src/render/Renderer.hpp>
 #include <hyprland/src/render/OpenGL.hpp>
 #include <hyprland/src/Compositor.hpp>
-#include <hyprland/src/desktop/state/FocusState.hpp>
 #include <hyprland/src/config/ConfigValue.hpp>
 #include <hyprland/src/config/ConfigManager.hpp>
 #include <hyprland/src/devices/IPointer.hpp>
 #include <hyprland/src/managers/animation/AnimationManager.hpp>
-#include <hyprland/src/managers/animation/DesktopAnimationManager.hpp>
-#include <hyprland/src/managers/cursor/CursorShapeOverrideController.hpp>
 #include <hyprland/src/managers/input/InputManager.hpp>
 #include <hyprland/src/managers/eventLoop/EventLoopManager.hpp>
-#include <hyprland/src/helpers/time/Time.hpp>
 #undef private
 
+#include "compat.hpp"
 #include "CubePassElement.hpp"
 
 namespace {
@@ -209,7 +206,7 @@ CCubeOverview::~CCubeOverview() {
     cleanupGL();
     for (auto& f : faces)
         f.fb.release();
-    Cursor::overrideController->unsetOverride(Cursor::CURSOR_OVERRIDE_UNKNOWN);
+    cubecompat::unsetCursorGrab();
     if (pMonitor)
         g_pHyprOpenGL->markBlurDirtyForMonitor(pMonitor.lock());
 }
@@ -263,22 +260,22 @@ void CCubeOverview::cleanupGL() {
 }
 
 CCubeOverview::CCubeOverview(PHLWORKSPACE startedOn_) : startedOn(startedOn_) {
-    const auto PMONITOR = Desktop::focusState()->monitor();
+    const auto PMONITOR = cubecompat::focusedMonitor();
     pMonitor            = PMONITOR;
 
     // Collect all non-empty workspaces (plus current workspace so we always have at least 1)
     std::vector<PHLWORKSPACE> activeList;
-    for (const auto& ws : g_pCompositor->getWorkspaces()) {
-        if (!ws || ws->m_id <= 0 || ws->m_isSpecialWorkspace)
+    for (const auto& ws : cubecompat::listWorkspaces()) {
+        if (!ws || cubecompat::wsId(ws) <= 0 || cubecompat::wsIsSpecial(ws))
             continue;
         if (ws->getWindows() > 0 || ws == startedOn)
-            activeList.push_back(ws.lock());
+            activeList.push_back(ws);
     }
     if (activeList.empty() && startedOn)
         activeList.push_back(startedOn);
 
     std::sort(activeList.begin(), activeList.end(), [](const PHLWORKSPACE& a, const PHLWORKSPACE& b) {
-        return a->m_id < b->m_id;
+        return cubecompat::wsId(a) < cubecompat::wsId(b);
     });
 
     int numFaces = (int)activeList.size();
@@ -288,7 +285,7 @@ CCubeOverview::CCubeOverview(PHLWORKSPACE startedOn_) : startedOn(startedOn_) {
     faces.resize(numFaces);
     openedFace = 0;
     for (int i = 0; i < numFaces; ++i) {
-        faces[i].workspaceID = activeList[i]->m_id;
+        faces[i].workspaceID = cubecompat::wsId(activeList[i]);
         faces[i].pWorkspace  = activeList[i];
         if (activeList[i] == startedOn)
             openedFace = i;
@@ -298,17 +295,17 @@ CCubeOverview::CCubeOverview(PHLWORKSPACE startedOn_) : startedOn(startedOn_) {
     g_pHyprRenderer->makeEGLCurrent();
     initGL();
 
-    CBox         monbox      = {{0, 0}, pMonitor->m_pixelSize};
-    PHLWORKSPACE openSpecial = PMONITOR->m_activeSpecialWorkspace;
+    CBox         monbox      = {{0, 0}, cubecompat::monPixelSize(pMonitor)};
+    PHLWORKSPACE openSpecial = cubecompat::monActiveSpecialWs(PMONITOR);
     if (openSpecial)
-        PMONITOR->m_activeSpecialWorkspace.reset();
+        cubecompat::monActiveSpecialWs(PMONITOR).reset();
 
-    g_pHyprRenderer->m_bBlockSurfaceFeedback = true;
-    startedOn->m_visible                     = false;
+    cubecompat::setBlockSurfaceFeedback(true);
+    cubecompat::wsVisible(startedOn) = false;
 
     for (int i = 0; i < numFaces; ++i) {
         auto& face = faces[i];
-        face.fb.alloc(monbox.w, monbox.h, PMONITOR->m_output->state->state().drmFormat);
+        face.fb.alloc(monbox.w, monbox.h, cubecompat::monDrmFormat(PMONITOR));
 
         CRegion fakeDamage{0, 0, INT16_MAX, INT16_MAX};
         g_pHyprRenderer->beginRender(PMONITOR, fakeDamage, RENDER_MODE_FULL_FAKE, nullptr, &face.fb);
@@ -318,33 +315,33 @@ CCubeOverview::CCubeOverview(PHLWORKSPACE startedOn_) : startedOn(startedOn_) {
         face.pWorkspace = PWS;
 
         if (PWS) {
-            PMONITOR->m_activeWorkspace = PWS;
-            g_pDesktopAnimationManager->startAnimation(PWS, CDesktopAnimationManager::ANIMATION_TYPE_IN, true, true);
-            PWS->m_visible = true;
+            cubecompat::monActiveWs(PMONITOR) = PWS;
+            cubecompat::startWorkspaceAnim(PWS, true);
+            cubecompat::wsVisible(PWS) = true;
 
             if (PWS == startedOn)
-                PMONITOR->m_activeSpecialWorkspace = openSpecial;
+                cubecompat::monActiveSpecialWs(PMONITOR) = openSpecial;
 
-            g_pHyprRenderer->renderWorkspace(PMONITOR, PWS, Time::steadyNow(), monbox);
+            g_pHyprRenderer->renderWorkspace(PMONITOR, PWS, cubecompat::steadyNow(), monbox);
 
-            PWS->m_visible = false;
-            g_pDesktopAnimationManager->startAnimation(PWS, CDesktopAnimationManager::ANIMATION_TYPE_OUT, false, true);
+            cubecompat::wsVisible(PWS) = false;
+            cubecompat::startWorkspaceAnim(PWS, false);
 
             if (PWS == startedOn)
-                PMONITOR->m_activeSpecialWorkspace.reset();
+                cubecompat::monActiveSpecialWs(PMONITOR).reset();
         } else {
-            g_pHyprRenderer->renderWorkspace(PMONITOR, nullptr, Time::steadyNow(), monbox);
+            g_pHyprRenderer->renderWorkspace(PMONITOR, nullptr, cubecompat::steadyNow(), monbox);
         }
 
-        g_pHyprOpenGL->m_renderData.blockScreenShader = true;
+        cubecompat::renderData().blockScreenShader = true;
         g_pHyprRenderer->endRender();
     }
 
-    g_pHyprRenderer->m_bBlockSurfaceFeedback = false;
-    PMONITOR->m_activeSpecialWorkspace       = openSpecial;
-    PMONITOR->m_activeWorkspace              = startedOn;
-    startedOn->m_visible                     = true;
-    g_pDesktopAnimationManager->startAnimation(startedOn, CDesktopAnimationManager::ANIMATION_TYPE_IN, true, true);
+    cubecompat::setBlockSurfaceFeedback(false);
+    cubecompat::monActiveSpecialWs(PMONITOR) = openSpecial;
+    cubecompat::monActiveWs(PMONITOR)        = startedOn;
+    cubecompat::wsVisible(startedOn)         = true;
+    cubecompat::startWorkspaceAnim(startedOn, true);
 
     float startYaw = openedFace * stepAngle;
 
@@ -362,14 +359,14 @@ CCubeOverview::CCubeOverview(PHLWORKSPACE startedOn_) : startedOn(startedOn_) {
     *yaw   = startYaw + (numFaces > 1 ? 18.0f : 0.0f);
     *pitch = 10.0f;
 
-    Cursor::overrideController->setOverride("grab", Cursor::CURSOR_OVERRIDE_UNKNOWN);
-    lastMousePos = g_pInputManager->getMouseCoordsInternal() - pMonitor->m_position;
+    cubecompat::setCursorGrab("grab");
+    lastMousePos = g_pInputManager->getMouseCoordsInternal() - cubecompat::monPos(pMonitor);
 
     mouseMoveHook = g_pHookSystem->hookDynamic("mouseMove", [this](void*, SCallbackInfo& info, std::any) {
         if (closing)
             return;
         info.cancelled = true;
-        Vector2D cur   = g_pInputManager->getMouseCoordsInternal() - pMonitor->m_position;
+        Vector2D cur   = g_pInputManager->getMouseCoordsInternal() - cubecompat::monPos(pMonitor);
         if (dragging) {
             Vector2D delta = cur - lastMousePos;
             if ((cur - dragStartPos).size() > 8.0)
@@ -397,11 +394,11 @@ CCubeOverview::CCubeOverview(PHLWORKSPACE startedOn_) : startedOn(startedOn_) {
             }
             dragging     = true;
             dragMoved    = false;
-            dragStartPos = g_pInputManager->getMouseCoordsInternal() - pMonitor->m_position;
+            dragStartPos = g_pInputManager->getMouseCoordsInternal() - cubecompat::monPos(pMonitor);
             lastMousePos = dragStartPos;
-            Cursor::overrideController->setOverride("grabbing", Cursor::CURSOR_OVERRIDE_UNKNOWN);
+            cubecompat::setCursorGrab("grabbing");
         } else {
-            Cursor::overrideController->setOverride("grab", Cursor::CURSOR_OVERRIDE_UNKNOWN);
+            cubecompat::setCursorGrab("grab");
             bool wasDragging = dragging;
             dragging         = false;
             if (wasDragging && !dragMoved) {
@@ -476,51 +473,51 @@ void CCubeOverview::redrawFace(int idx) {
     blockOverviewRendering = true;
     g_pHyprRenderer->makeEGLCurrent();
 
-    CBox  monbox = {{0, 0}, pMonitor->m_pixelSize};
+    CBox  monbox = {{0, 0}, cubecompat::monPixelSize(pMonitor)};
     auto& face   = faces[idx];
 
     if (face.fb.m_size != monbox.size()) {
         face.fb.release();
-        face.fb.alloc(monbox.w, monbox.h, pMonitor->m_output->state->state().drmFormat);
+        face.fb.alloc(monbox.w, monbox.h, cubecompat::monDrmFormat(pMonitor));
     }
 
     CRegion fakeDamage{0, 0, INT16_MAX, INT16_MAX};
     g_pHyprRenderer->beginRender(pMonitor.lock(), fakeDamage, RENDER_MODE_FULL_FAKE, nullptr, &face.fb);
     g_pHyprOpenGL->clear(CHyprColor{0.04, 0.05, 0.08, 1.0});
 
-    PHLWORKSPACE openSpecial = pMonitor->m_activeSpecialWorkspace;
+    PHLWORKSPACE openSpecial = cubecompat::monActiveSpecialWs(pMonitor);
     if (openSpecial)
-        pMonitor->m_activeSpecialWorkspace.reset();
+        cubecompat::monActiveSpecialWs(pMonitor).reset();
 
-    startedOn->m_visible = false;
+    cubecompat::wsVisible(startedOn) = false;
 
     const auto PWS = g_pCompositor->getWorkspaceByID(face.workspaceID);
     face.pWorkspace = PWS;
 
     if (PWS) {
-        pMonitor->m_activeWorkspace = PWS;
-        g_pDesktopAnimationManager->startAnimation(PWS, CDesktopAnimationManager::ANIMATION_TYPE_IN, true, true);
-        PWS->m_visible = true;
+        cubecompat::monActiveWs(pMonitor) = PWS;
+        cubecompat::startWorkspaceAnim(PWS, true);
+        cubecompat::wsVisible(PWS) = true;
         if (PWS == startedOn)
-            pMonitor->m_activeSpecialWorkspace = openSpecial;
+            cubecompat::monActiveSpecialWs(pMonitor) = openSpecial;
 
-        g_pHyprRenderer->renderWorkspace(pMonitor.lock(), PWS, Time::steadyNow(), monbox);
+        g_pHyprRenderer->renderWorkspace(pMonitor.lock(), PWS, cubecompat::steadyNow(), monbox);
 
-        PWS->m_visible = false;
-        g_pDesktopAnimationManager->startAnimation(PWS, CDesktopAnimationManager::ANIMATION_TYPE_OUT, false, true);
+        cubecompat::wsVisible(PWS) = false;
+        cubecompat::startWorkspaceAnim(PWS, false);
         if (PWS == startedOn)
-            pMonitor->m_activeSpecialWorkspace.reset();
+            cubecompat::monActiveSpecialWs(pMonitor).reset();
     } else {
-        g_pHyprRenderer->renderWorkspace(pMonitor.lock(), nullptr, Time::steadyNow(), monbox);
+        g_pHyprRenderer->renderWorkspace(pMonitor.lock(), nullptr, cubecompat::steadyNow(), monbox);
     }
 
-    g_pHyprOpenGL->m_renderData.blockScreenShader = true;
+    cubecompat::renderData().blockScreenShader = true;
     g_pHyprRenderer->endRender();
 
-    pMonitor->m_activeSpecialWorkspace = openSpecial;
-    pMonitor->m_activeWorkspace        = startedOn;
-    startedOn->m_visible               = true;
-    g_pDesktopAnimationManager->startAnimation(startedOn, CDesktopAnimationManager::ANIMATION_TYPE_IN, true, true);
+    cubecompat::monActiveSpecialWs(pMonitor) = openSpecial;
+    cubecompat::monActiveWs(pMonitor)        = startedOn;
+    cubecompat::wsVisible(startedOn)         = true;
+    cubecompat::startWorkspaceAnim(startedOn, true);
 
     blockOverviewRendering = false;
 }
@@ -574,16 +571,16 @@ void CCubeOverview::close() {
     if (TARGET.workspaceID != pMonitor->activeWorkspaceID()) {
         pMonitor->setSpecialWorkspace(0);
         const auto NEWWS = g_pCompositor->getWorkspaceByID(TARGET.workspaceID);
-        const auto OLDWS = pMonitor->m_activeWorkspace;
+        const auto OLDWS = cubecompat::monActiveWs(pMonitor);
 
         if (!NEWWS)
             g_pKeybindManager->changeworkspace(std::to_string(TARGET.workspaceID));
         else
             g_pKeybindManager->changeworkspace(NEWWS->getConfigName());
 
-        g_pDesktopAnimationManager->startAnimation(pMonitor->m_activeWorkspace, CDesktopAnimationManager::ANIMATION_TYPE_IN, true, true);
-        g_pDesktopAnimationManager->startAnimation(OLDWS, CDesktopAnimationManager::ANIMATION_TYPE_OUT, false, true);
-        startedOn = pMonitor->m_activeWorkspace;
+        cubecompat::startWorkspaceAnim(cubecompat::monActiveWs(pMonitor), true);
+        cubecompat::startWorkspaceAnim(OLDWS, false);
+        startedOn = cubecompat::monActiveWs(pMonitor);
     }
 
     *yaw   = snappedYaw;
@@ -594,12 +591,14 @@ void CCubeOverview::close() {
 }
 
 void CCubeOverview::render() {
-    g_pHyprRenderer->m_renderPass.add(makeUnique<CCubePassElement>());
+    cubecompat::renderPass().add(makeUnique<CCubePassElement>());
 }
 
 void CCubeOverview::fullRender() {
     if (!pMonitor || !glReady)
         return;
+
+    const auto& pixSize = cubecompat::monPixelSize(pMonitor);
 
     // Save GL state we touch so Hyprland's compositor state remains pristine
     GLint     prevProg = 0, prevVAO = 0, prevVBO = 0, prevActiveTex = 0, prevTex2D = 0;
@@ -620,7 +619,7 @@ void CCubeOverview::fullRender() {
     glEnable(GL_BLEND);
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    glViewport(0, 0, (GLsizei)pMonitor->m_pixelSize.x, (GLsizei)pMonitor->m_pixelSize.y);
+    glViewport(0, 0, (GLsizei)pixSize.x, (GLsizei)pixSize.y);
 
     // 1. Draw subtle radial gradient backdrop
     glUseProgram(bgProg);
@@ -628,7 +627,7 @@ void CCubeOverview::fullRender() {
     glDrawArrays(GL_TRIANGLES, 0, 6);
 
     // 2. Build 3D perspective camera for cube (<=4 faces) or regular N-gon prism (5=pentagon, 6=hexagon, ...)
-    float aspect   = (float)pMonitor->m_pixelSize.x / std::max(1.0f, (float)pMonitor->m_pixelSize.y);
+    float aspect   = (float)pixSize.x / std::max(1.0f, (float)pixSize.y);
     float faceW    = 2.0f * aspect;
     float faceH    = 2.0f;
     float radius   = (faceW * 0.5f) / std::tan(CUBE_PI / (float)polySides);
@@ -680,9 +679,12 @@ void CCubeOverview::fullRender() {
 
     for (const auto& it : items) {
         auto tex = faces[it.idx].fb.getTexture();
-        if (!tex || !tex->m_texID)
+        if (!tex)
             continue;
-        glBindTexture(GL_TEXTURE_2D, tex->m_texID);
+        GLuint tid = cubecompat::texId(tex);
+        if (!tid)
+            continue;
+        glBindTexture(GL_TEXTURE_2D, tid);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glUniformMatrix4fv(locMVP, 1, GL_FALSE, it.mvp.m);
